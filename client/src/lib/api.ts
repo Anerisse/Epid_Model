@@ -131,6 +131,10 @@ export interface FitResponse {
   ok: boolean;
   error?: string;
   params: Record<string, number>;
+  /** Реально оценённые параметры — для кросс-проверки и фиксации */
+  free?: string[];
+  /** Целевой компартмент подгонки */
+  target?: string;
   rmse: number;
   r2: number;
   iterations: number;
@@ -146,6 +150,98 @@ export interface SyntheticResponse {
   params?: Record<string, number>;
 }
 
+// --- Верификация -----------------------------------------------
+
+export interface VerifyPoint {
+  t: number;
+  value: number;
+  split: "train" | "test";
+  model: number;
+  residual: number;
+}
+
+export interface VerifyMetricSet {
+  rmse: number | null;
+  mae: number | null;
+  r2: number | null;
+  mape: number | null;
+  correlation: number | null;
+  n: number;
+}
+
+export interface VerifyStructuralCheck {
+  id: string;
+  title: string;
+  status: "pass" | "fail" | "warn";
+  detail: string;
+}
+
+export interface VerifyResidualStats {
+  mean: number | null;
+  std: number | null;
+  variance: number | null;
+  trend: number | null;
+  autocorr1: number | null;
+  n: number;
+}
+
+export interface VerifyCvFold {
+  fold: number;
+  trainSize: number;
+  testSize: number;
+  trainTo: number;
+  testTo: number;
+  testRmse: number | null;
+  params: Record<string, number> | null;
+  refit: boolean;
+  error?: string;
+}
+
+export interface VerifyCvResult {
+  folds: VerifyCvFold[];
+  meanTestRmse: number | null;
+  stdTestRmse: number | null;
+  paramStats: Record<string, { mean: number; std: number; cv: number; min: number; max: number }>;
+  method: string;
+  note: string;
+}
+
+export interface VerifyVerdictItem {
+  criterion: string;
+  status: "good" | "warn" | "bad";
+  text: string;
+}
+
+export interface VerifyResponse {
+  ok: boolean;
+  target?: string;
+  horizon?: number;
+  boundaryT?: number | null;
+  time?: number[];
+  model?: number[];
+  points?: VerifyPoint[];
+  structural?: VerifyStructuralCheck[];
+  metrics?: { all: VerifyMetricSet; train: VerifyMetricSet; test: VerifyMetricSet };
+  residuals?: { points: { t: number; value: number }[]; stats: VerifyResidualStats };
+  cv?: VerifyCvResult | null;
+  baseline?: {
+    rmse: number;
+    aicModel: number | null;
+    bicModel: number | null;
+    aicBaseline: number | null;
+    bicBaseline: number | null;
+    k: number;
+  };
+  verdict?: {
+    status: "adequate" | "caution" | "poor";
+    title: string;
+    summary: string;
+    items: VerifyVerdictItem[];
+    recommendations: string[];
+  };
+  error?: string;
+}
+
 // Пользовательское название термина (компартмента или параметра)
 export interface TermLabel {
   ru: string;
@@ -155,6 +251,23 @@ export interface TermLabel {
 // Карта названий: символ → название (рус./англ.)
 export type LabelsMap = Record<string, TermLabel>;
 
+// Метаданные зафиксированных параметров (оценка, источник, дата)
+export interface ParametersMeta {
+  rmse?: number;
+  r2?: number;
+  target?: string;
+  source?: string;
+  saved_at?: string;
+  /** Параметры, которые были реально оценены (для кросс-проверки) */
+  free?: string[];
+}
+
+// Зафиксированные значения параметров модели (сохраняются в БД)
+export interface ModelParameters {
+  values: Record<string, number>;
+  meta?: ParametersMeta;
+}
+
 export interface ModelRecord {
   id: number;
   name: string;
@@ -162,6 +275,7 @@ export interface ModelRecord {
   structure: unknown | null;
   labels: LabelsMap | null;
   assumptions: AssumptionsState | null;
+  parameters: ModelParameters | null;
   created_at: string;
   updated_at: string;
 }
@@ -218,8 +332,22 @@ export const api = {
     free: string[];
     fixed: Record<string, number>;
     N: number;
+    /** Целевой компартмент; по умолчанию I (или первый в модели) */
+    target?: string;
   }) => postJson<FitResponse>("/fit", payload),
   synthetic: (text: string) => postJson<SyntheticResponse>("/fit/synthetic", { text }),
+  verify: (body: {
+    text: string;
+    dataText: string;
+    N: number;
+    target?: string;
+    params?: Record<string, number>;
+    free?: string[];
+    fixed?: Record<string, number>;
+    holdoutRatio?: number;
+    cvFolds?: number;
+    horizon?: number;
+  }) => postJson<VerifyResponse>("/verify", body),
   models: {
     list: () => getJson<ModelRecord[]>("/models"),
     create: (
@@ -227,7 +355,8 @@ export const api = {
       raw_text: string,
       labels?: LabelsMap,
       assumptions?: AssumptionsState,
-    ) => postJson<ModelRecord>("/models", { name, raw_text, labels, assumptions }),
+      parameters?: ModelParameters,
+    ) => postJson<ModelRecord>("/models", { name, raw_text, labels, assumptions, parameters }),
     update: (
       id: number,
       patch: {
@@ -235,6 +364,7 @@ export const api = {
         raw_text?: string;
         labels?: LabelsMap;
         assumptions?: AssumptionsState;
+        parameters?: ModelParameters | null;
       },
     ) => patchJson<ModelRecord>(`/models/${id}`, patch),
     remove: (id: number) => del<{ ok: boolean }>(`/models/${id}`),

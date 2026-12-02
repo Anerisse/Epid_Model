@@ -124,11 +124,11 @@ export function MockTable({
         <tbody>
           {Array.from({ length: count }).map((_, i) => (
             <tr key={i} className="border-t border-slate-800/70 text-slate-400">
-              <td className="whitespace-nowrap px-2.5 py-1.5 font-mono text-slate-200">
+              <td className="whitespace-nowrap px-2.5 py-1.5 text-slate-200">
                 {rowLabels?.[i] ?? "—"}
               </td>
               {bodyColumns.map((c, j) => (
-                <td key={c} className="whitespace-nowrap px-2.5 py-1.5 font-mono">
+                <td key={c} className="whitespace-nowrap px-2.5 py-1.5">
                   {values?.[i]?.[j] ?? "—"}
                 </td>
               ))}

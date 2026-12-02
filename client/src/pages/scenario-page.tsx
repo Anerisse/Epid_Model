@@ -191,11 +191,11 @@ export function ScenarioPage() {
                   >
                     {isOn && <Check className="size-3" />}
                   </button>
-                  <span className="font-mono text-xs text-slate-200">{p}</span>
+                  <span className="text-xs text-slate-200">{p}</span>
                   <span className="min-w-0 truncate text-[11px] text-slate-500">
                     {labels[p]?.ru ?? "название не задано"}
                   </span>
-                  <span className="ml-auto shrink-0 font-mono text-[11px] text-emerald-300">
+                  <span className="ml-auto shrink-0 text-[11px] text-emerald-300">
                     Sᵢ {(INFLUENCE[i] ?? 0.05).toFixed(2)}
                   </span>
                 </div>
@@ -284,7 +284,7 @@ export function ScenarioPage() {
                     className="sim-range flex-1"
                     aria-label="Горизонт в годах"
                   />
-                  <span className="font-mono text-[11px] text-slate-300">{customYears} лет</span>
+                  <span className="text-[11px] text-slate-300">{customYears} лет</span>
                 </div>
               )}
             </div>
@@ -294,7 +294,7 @@ export function ScenarioPage() {
               <div className="rounded-lg border border-dashed border-slate-800 p-2">
                 <div className="mb-1 flex items-center justify-between text-[10px] uppercase tracking-wider text-slate-500">
                   <span>Веса</span>
-                  <span className="font-mono normal-case tracking-normal text-slate-400">w₁ + w₂ = 1</span>
+                  <span className="normal-case tracking-normal text-slate-400">w₁ + w₂ = 1</span>
                 </div>
                 <input
                   type="range"
@@ -306,17 +306,17 @@ export function ScenarioPage() {
                   className="sim-range w-full"
                   aria-label="Вес заболеваемости"
                 />
-                <p className="mt-1 font-mono text-[11px] text-slate-300">
+                <p className="mt-1 text-[11px] text-slate-300">
                   w₁ = {w1.toFixed(1)} · заболеваемость
                 </p>
-                <p className="font-mono text-[11px] text-slate-300">
+                <p className="text-[11px] text-slate-300">
                   w₂ = {(1 - w1).toFixed(1)} · смертность
                 </p>
               </div>
               <div className="rounded-lg border border-dashed border-slate-800 p-2">
                 <div className="mb-1 flex items-center justify-between text-[10px] uppercase tracking-wider text-slate-500">
                   <span>Бюджет</span>
-                  <span className="font-mono normal-case tracking-normal text-slate-400">ограничение SLSQP</span>
+                  <span className="normal-case tracking-normal text-slate-400">ограничение SLSQP</span>
                 </div>
                 <input
                   type="range"
@@ -328,7 +328,7 @@ export function ScenarioPage() {
                   className="sim-range w-full"
                   aria-label="Бюджет вмешательств"
                 />
-                <p className="mt-1 font-mono text-[11px] text-slate-300">{budget.toLocaleString("ru-RU")} ед.</p>
+                <p className="mt-1 text-[11px] text-slate-300">{budget.toLocaleString("ru-RU")} ед.</p>
               </div>
             </div>
 

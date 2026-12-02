@@ -26,6 +26,10 @@ export async function POST(request: Request) {
   }
 
   const N = Number(body?.N) || 10000;
+  // Цель подгонки: запрошенная, иначе I, иначе первый компартмент
+  const names = parsed.structure.compartments.map((c) => c.name);
+  const requested = String(body?.target ?? "I");
+  const target = names.includes(requested) ? requested : names.includes("I") ? "I" : names[0];
   const free = Array.isArray(body?.free) ? body.free.map(String) : [];
   const fixedRaw: Record<string, unknown> = body?.fixed ?? {};
   const fixed: Record<string, number> = {};
@@ -33,22 +37,32 @@ export async function POST(request: Request) {
     if (typeof fixedRaw[key] === "number") fixed[key] = fixedRaw[key] as number;
   }
 
-  const res = fitParameters(parsed.structure, fixed, free, dataParsed.data, { N, target: "I" });
+  const res = fitParameters(parsed.structure, fixed, free, dataParsed.data, { N, target });
   if (!res.ok) {
     return NextResponse.json({ ok: false, error: res.error });
   }
 
   // Полная кривая модели по подобранным параметрам — для графика
-  const names = parsed.structure.compartments.map((c) => c.name);
-  const initial = fitInitialCondition(names, dataParsed.data, N);
+  const initial = fitInitialCondition(names, dataParsed.data, N, target);
   const tMax = Math.min(300, Math.max(1, Math.ceil(Math.max(...dataParsed.data.map((d) => d.t)) * 1.2)));
   const days: number[] = [];
   for (let d = 0; d <= tMax; d++) days.push(d);
-  const model = simulateAtDays(parsed.structure, res.params, initial, "I", days, SIM_DT);
+
+  let model: number[];
+  try {
+    model = simulateAtDays(parsed.structure, res.params, initial, target, days, SIM_DT);
+  } catch (err) {
+    return NextResponse.json({
+      ok: false,
+      error: "Расчёт кривой модели не удался: " + (err instanceof Error ? err.message : String(err)),
+    });
+  }
 
   return NextResponse.json({
     ok: true,
     params: res.params,
+    free: res.free,
+    target: res.target,
     rmse: res.rmse,
     r2: res.r2,
     iterations: res.iterations,

@@ -26,7 +26,7 @@ export function PlanPlaceholder({ title, description, icon: Icon, points, inputs
             <Icon className="size-5" />
           </span>
           <div>
-            <h2 className="font-display text-lg font-bold text-slate-100">{title}</h2>
+            <h2 className="text-lg font-bold text-slate-100">{title}</h2>
             <p className="mt-1 text-sm leading-relaxed text-slate-400">{description}</p>
           </div>
         </div>
@@ -55,7 +55,7 @@ export function PlanPlaceholder({ title, description, icon: Icon, points, inputs
             {inputs.map((i) => (
               <span
                 key={i}
-                className="rounded-full border border-slate-700 bg-ink-800 px-2.5 py-1 text-xs font-mono text-slate-300"
+                className="rounded-full border border-slate-700 bg-ink-800 px-2.5 py-1 text-xs text-slate-300"
               >
                 {i}
               </span>
@@ -65,7 +65,7 @@ export function PlanPlaceholder({ title, description, icon: Icon, points, inputs
 
         <div className="rounded-xl border border-slate-800 bg-ink-900/70 p-5">
           <p className="mb-2 text-xs font-semibold uppercase tracking-wider text-slate-400">Сервер</p>
-          <p className="font-mono text-sm text-emerald-300">{server}</p>
+          <p className="text-sm text-emerald-300">{server}</p>
           <p className="mt-2 text-xs leading-relaxed text-slate-500">
             Модуль создаётся по образцу «Симуляции»: тяжёлые вычисления будут выполняться на сервере
             (Next.js), клиент только отображает результат.

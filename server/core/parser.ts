@@ -345,16 +345,21 @@ export function nodeToText(node: AstNode | null | undefined): string {
     case "bin": {
       const left = nodeToText(node.left);
       const right = nodeToText(node.right);
-      const sameOrLower = (child: AstNode, side: "left" | "right"): boolean => {
+      // Скобки нужны, если ребёнок слабее по приоритету. При равном
+      // приоритете: справа от «−» и «/» (a−(b−c), a/(b/c)) и слева
+      // от «^» (правоассоциативная степень: (a^b)^c).
+      const needsParens = (child: AstNode, side: "left" | "right"): boolean => {
         if (child.type !== "bin") return false;
         const childPrec = PRECEDENCE[child.op] || 0;
         const myPrec = PRECEDENCE[node.op] || 0;
         if (childPrec < myPrec) return true;
-        if (childPrec === myPrec && RIGHT_ASSOC.has(node.op) && side === "right") return true;
+        if (childPrec > myPrec) return false;
+        if (node.op === "-" || node.op === "/") return side === "right";
+        if (node.op === "^") return side === "left";
         return false;
       };
-      return `${sameOrLower(node.left, "left") ? `(${left})` : left}${node.op}${
-        sameOrLower(node.right, "right") ? `(${right})` : right
+      return `${needsParens(node.left, "left") ? `(${left})` : left}${node.op}${
+        needsParens(node.right, "right") ? `(${right})` : right
       }`;
     }
     default:

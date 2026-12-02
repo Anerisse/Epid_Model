@@ -47,7 +47,8 @@ export function ModelPage() {
   const [editTarget, setEditTarget] = useState<EditTarget | null>(null);
   const textareaRef = useRef<HTMLTextAreaElement | null>(null);
 
-  // Сохранение: показывает результат (ошибку или подтверждение)
+  // Сохранение: показывает результат (ошибку или подтверждение).
+  // Если модель уже сохранена — обновляем её, а не создаём дубликат.
   const handleSave = async () => {
     const error = await save();
     setNotice(error ?? "Модель сохранена");
@@ -62,6 +63,7 @@ export function ModelPage() {
       raw_text: m.raw_text,
       labels: m.labels ?? {},
       assumptions: m.assumptions ?? null,
+      parameters: m.parameters ?? null,
     });
 
   return (
@@ -236,7 +238,7 @@ export function ModelPage() {
                   {structure.compartments.map((c) => (
                     <span
                       key={c.name}
-                      className="inline-flex items-center gap-1.5 rounded-full border border-slate-700 bg-ink-800 px-2 py-0.5 text-[11px] font-mono font-semibold text-slate-100"
+                      className="inline-flex items-center gap-1.5 rounded-full border border-slate-700 bg-ink-800 px-2 py-0.5 text-[11px] font-semibold text-slate-100"
                       title={labels[c.name]?.en || undefined}
                     >
                       <span
@@ -261,7 +263,7 @@ export function ModelPage() {
                   {structure.parameters.map((p) => (
                     <span
                       key={p}
-                      className="inline-flex items-center gap-1.5 rounded-full bg-slate-800 px-2 py-0.5 text-[11px] font-mono text-slate-300 [.light_&]:bg-slate-900"
+                      className="inline-flex items-center gap-1.5 rounded-full bg-slate-800 px-2 py-0.5 text-[11px] text-slate-300 [.light_&]:bg-slate-900"
                       title={labels[p]?.ru || labels[p]?.en || undefined}
                     >
                       <span className="font-semibold">{p}</span>
@@ -281,7 +283,7 @@ export function ModelPage() {
                   <span className="text-[10px] font-semibold uppercase tracking-wider text-slate-500 @min-[460px]:w-full">
                     Потоки
                   </span>
-                  <span className="font-mono text-[11px] leading-relaxed text-slate-400">
+                  <span className="text-[11px] leading-relaxed text-slate-400">
                     {structure.flows.length === 0
                       ? "не найдены"
                       : structure.flows

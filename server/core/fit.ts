@@ -64,17 +64,29 @@ export function parseFitData(
 }
 
 // ------------------------------------------------------------------
-// Начальные условия по первым данным: I₀ — первое наблюдение,
-// S₀ = N − I₀, остальные — 0. Возвращает вектор в порядке компартментов.
+// Начальные условия по первым данным: первое наблюдение задаёт
+// начальное значение целевого компартмента (target), S₀ = N − X₀,
+// остальные — 0. Возвращает вектор в порядке компартментов.
+// Если target отсутствует в модели, откатываемся к I (или первому
+// компартменту) — так подгонка остаётся осмысленной для старых вызовов.
 // ------------------------------------------------------------------
-export function fitInitialCondition(names: string[], data: FitDatum[], N: number): number[] {
+export function fitInitialCondition(
+  names: string[],
+  data: FitDatum[],
+  N: number,
+  target: string = "I",
+): number[] {
   const init: Record<string, number> = {};
   names.forEach((name) => {
     init[name] = 0;
   });
-  const i0 = data[0].value;
-  init["I"] = i0;
-  if (names.includes("S")) init["S"] = Math.max(0, N - i0);
+  const observed = data[0]?.value ?? 0;
+  const targetName = names.includes(target) ? target : names.includes("I") ? "I" : names[0];
+  if (targetName) init[targetName] = observed;
+  // Восприимчивые — остаток населения (кроме случая, когда цель — сами S)
+  if (names.includes("S") && targetName !== "S") {
+    init["S"] = Math.max(0, N - observed);
+  }
   return names.map((name) => init[name] || 0);
 }
 
@@ -125,7 +137,7 @@ export function fitCost(
   });
 
   const names = structure.compartments.map((c) => c.name);
-  const initial = fitInitialCondition(names, data, N);
+  const initial = fitInitialCondition(names, data, N, target);
 
   try {
     const model = simulateAtDays(structure, params, initial, target, data.map((d) => d.t), dt);
@@ -225,6 +237,10 @@ export type FitResult =
       rmse: number;
       r2: number;
       iterations: number;
+      /** Реально оценённые параметры (для кросс-проверки и отчёта) */
+      free: string[];
+      /** Целевой компартмент подгонки */
+      target: string;
     }
   | { ok: false; error: string };
 
@@ -241,6 +257,10 @@ export function fitParameters(
   const dt = o.dt || SIM_DT;
 
   if (!structure || !structure.compartments) return { ok: false, error: "Модель не разобрана" };
+  const names = structure.compartments.map((c) => c.name);
+  if (!names.includes(target)) {
+    return { ok: false, error: `Компартмент ${target} не найден в модели` };
+  }
   if (!data || data.length < MIN_DATA_POINTS) {
     return { ok: false, error: `Нужно минимум ${MIN_DATA_POINTS} наблюдения` };
   }
@@ -270,8 +290,7 @@ export function fitParameters(
   });
 
   try {
-    const names = structure.compartments.map((c) => c.name);
-    const initial = fitInitialCondition(names, data, N);
+    const initial = fitInitialCondition(names, data, N, target);
     const model = simulateAtDays(structure, params, initial, target, data.map((d) => d.t), dt);
 
     const mean = data.reduce((s, d) => s + d.value, 0) / data.length;
@@ -283,6 +302,8 @@ export function fitParameters(
       rmse: Math.sqrt(sse / data.length),
       r2: tss > 0 ? 1 - sse / tss : 1,
       iterations: res.iterations,
+      free: freeNames.slice(),
+      target,
     };
   } catch (err) {
     return { ok: false, error: "Расчёт итоговой кривой не удался: " + (err instanceof Error ? err.message : String(err)) };
@@ -302,8 +323,15 @@ export function generateSyntheticData(
   noise?: number,
 ): string {
   const names = structure.compartments.map((c) => c.name);
-  const initial = fitInitialCondition(names, [{ t: 0, value: Math.max(1, Math.round(N * 0.01)) }], N);
-  const model = simulateAtDays(structure, params, initial, "I", days, SIM_DT);
+  // Цель — I, а для моделей без I — первый компартмент
+  const target = names.includes("I") ? "I" : names[0];
+  const initial = fitInitialCondition(
+    names,
+    [{ t: 0, value: Math.max(1, Math.round(N * 0.01)) }],
+    N,
+    target,
+  );
+  const model = simulateAtDays(structure, params, initial, target, days, SIM_DT);
   const amp = Math.max(0.02, noise || 0.05);
   return days
     .map((d, i) => {

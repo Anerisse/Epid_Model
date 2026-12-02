@@ -67,6 +67,26 @@ describe("начальные условия и интеграция по дня�
     expect(init).toEqual([9960, 40, 0]);
   });
 
+  it("fitInitialCondition: первое наблюдение попадает в целевой компартмент", () => {
+    const names = makeSIR().compartments.map((c) => c.name);
+    // Цель R: R₀ = 40, S₀ = N − 40, I₀ = 0
+    expect(fitInitialCondition(names, [{ t: 0, value: 40 }], 10000, "R")).toEqual([9960, 0, 40]);
+    // Цель S: S₀ = наблюдение, остальные нули
+    expect(fitInitialCondition(names, [{ t: 0, value: 40 }], 10000, "S")).toEqual([40, 0, 0]);
+  });
+
+  it("fitParameters отдаёт понятную ошибку для отсутствующего целевого компартмента", () => {
+    const parsed = makeSIR();
+    const data = [
+      { t: 0, value: 10 },
+      { t: 1, value: 20 },
+      { t: 2, value: 30 },
+    ];
+    const res = fitParameters(parsed, { N: 10000 }, ["β"], data, { N: 10000, target: "X" });
+    expect(res.ok).toBe(false);
+    if (!res.ok) expect(res.error).toContain("X");
+  });
+
   it("simulateAtDays: значения в заданные дни начинаются с I₀", () => {
     const parsed = makeSIR();
     const init = fitInitialCondition(
@@ -111,6 +131,9 @@ describe("восстановление параметров", () => {
       expect(Math.abs(res.params["γ"] - 0.18)).toBeLessThan(0.02);
       expect(res.rmse).toBeLessThan(1);
       expect(res.r2).toBeGreaterThan(0.999);
+      // Результат помнит, что именно оценивалось и по какому компартменту
+      expect(res.free).toEqual(["β", "γ"]);
+      expect(res.target).toBe("I");
     }
   });
 

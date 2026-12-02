@@ -7,6 +7,7 @@ import { NextResponse } from "next/server";
 import { parseOdeSystemSafe, lightStructure } from "@/core/parser";
 import { sanitizeLabels } from "@/core/labels";
 import { sanitizeAssumptions } from "@/core/assumptions";
+import { sanitizeParameters } from "@/core/parameters";
 import { createModel, listModels } from "@/lib/db";
 
 export const dynamic = "force-dynamic";
@@ -17,7 +18,7 @@ export async function GET() {
 }
 
 // Создание модели: структура парсером вычисляется на сервере,
-// labels — пользовательские названия компартментов и параметров
+// labels/assumptions/parameters — пользовательские данные модели
 export async function POST(request: Request) {
   const body = await request.json().catch(() => null);
   const name = String(body?.name ?? "").trim();
@@ -29,6 +30,7 @@ export async function POST(request: Request) {
   const structure = parsed.ok ? lightStructure(parsed.structure) : null;
   const labels = sanitizeLabels(body?.labels);
   const assumptions = sanitizeAssumptions(body?.assumptions);
-  const model = createModel(name, rawText, structure, labels, assumptions);
+  const parameters = sanitizeParameters(body?.parameters);
+  const model = createModel(name, rawText, structure, labels, assumptions, parameters);
   return NextResponse.json(model, { status: 201 });
 }

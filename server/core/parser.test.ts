@@ -35,6 +35,15 @@ describe("парсер ОДУ", () => {
   it("печатает AST обратно с нужными скобками", () => {
     expect(nodeToText(parseExpression("β*S*I/N"))).toBe("β*S*I/N");
     expect(nodeToText(parseExpression("β/(γ+µ)"))).toBe("β/(γ+µ)");
+    // Правый ребёнок «−» и «/» при равном приоритете сохраняет скобки
+    expect(nodeToText(parseExpression("a/(b/c)"))).toBe("a/(b/c)");
+    expect(nodeToText(parseExpression("a-(b-c)"))).toBe("a-(b-c)");
+    // Левая ассоциативность: слева скобки не нужны
+    expect(nodeToText(parseExpression("(a/b)/c"))).toBe("a/b/c");
+    expect(nodeToText(parseExpression("(a-b)-c"))).toBe("a-b-c");
+    // Степень правоассоциативна: скобки нужны слева
+    expect(nodeToText(parseExpression("(a^b)^c"))).toBe("(a^b)^c");
+    expect(nodeToText(parseExpression("a^(b^c)"))).toBe("a^b^c");
   });
 
   it("каноническое представление коммутативно", () => {

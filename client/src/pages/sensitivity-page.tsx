@@ -202,11 +202,11 @@ export function SensitivityPage() {
                   >
                     {isOn && <Check className="size-3" />}
                   </button>
-                  <span className="font-mono text-xs text-slate-200">{p}</span>
+                  <span className="text-xs text-slate-200">{p}</span>
                   <span className="min-w-0 truncate text-[11px] text-slate-500">
                     {labels[p]?.ru ?? "название не задано"}
                   </span>
-                  <span className="ml-auto shrink-0 font-mono text-[11px] text-slate-400">
+                  <span className="ml-auto shrink-0 text-[11px] text-slate-400">
                     {preset ? `${fmt(preset.min)}…${fmt(preset.max)}` : "—"}
                   </span>
                   <button
@@ -252,7 +252,7 @@ export function SensitivityPage() {
             <div>
               <div className="mb-1 flex items-center justify-between text-[11px] text-slate-500">
                 <span>Бюджет прогонов</span>
-                <span className="font-mono text-slate-300">≈ {budget.toLocaleString("ru-RU")}</span>
+                <span className="text-slate-300">≈ {budget.toLocaleString("ru-RU")}</span>
               </div>
               <input
                 type="range"
@@ -273,7 +273,7 @@ export function SensitivityPage() {
               ].map((m) => (
                 <div key={m.label} className="rounded-lg border border-dashed border-slate-800 p-2 text-center">
                   <p className="text-[10px] uppercase tracking-wider text-slate-500">{m.label}</p>
-                  <p className="font-mono text-[11px] text-slate-300">{m.value}</p>
+                  <p className="text-[11px] text-slate-300">{m.value}</p>
                 </div>
               ))}
             </div>
@@ -347,7 +347,7 @@ export function SensitivityPage() {
                 const faded = enabled[p] === false;
                 return (
                   <div key={p} className={faded ? "grid grid-cols-[76px_1fr] opacity-40" : "grid grid-cols-[76px_1fr]"}>
-                    <span className="truncate text-right font-mono text-[11px] text-slate-300">{p}</span>
+                    <span className="truncate text-right text-[11px] text-slate-300">{p}</span>
                     <div className="relative h-4">
                       <span className="absolute left-1/2 top-0 h-full w-px bg-slate-700" />
                       <span
@@ -420,7 +420,7 @@ export function SensitivityPage() {
                   <p className="text-[10px] uppercase tracking-wider text-slate-500">
                     {m === "oat" ? "OAT" : m === "morris" ? "Моррис" : "Соболь"}
                   </p>
-                  <p className="font-mono text-[11px] text-slate-400">
+                  <p className="text-[11px] text-slate-400">
                     {m === "oat" ? "2n прогонов" : m === "morris" ? "r·(n+1)" : "N·(2n+2)"}
                   </p>
                   <ol className="mt-1 space-y-0.5 text-[11px] text-slate-500">

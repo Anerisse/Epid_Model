@@ -95,7 +95,7 @@ export function AppShell() {
             <span className="absolute -right-1 -top-1 size-2.5 animate-ping rounded-full bg-emerald-400 opacity-60" />
           </div>
           <div className="min-w-0">
-            <h1 className="font-display truncate bg-gradient-to-r from-emerald-300 to-cyan-300 text-lg font-bold tracking-tight bg-clip-text text-transparent">
+            <h1 className="truncate bg-gradient-to-r from-emerald-300 to-cyan-300 text-lg font-bold tracking-tight bg-clip-text text-transparent">
               Simula
             </h1>
             <p className="truncate text-[11px] text-slate-500">моделирование эпидемий</p>

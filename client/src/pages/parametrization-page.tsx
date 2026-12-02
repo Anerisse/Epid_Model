@@ -5,7 +5,7 @@
 // встроенного симулятора. Кривая модели и точки — на общем графике.
 // ============================================================
 import { useEffect, useMemo, useState } from "react";
-import { FlaskConical, Loader2, SlidersHorizontal } from "lucide-react";
+import { FlaskConical, Loader2, Save, SlidersHorizontal } from "lucide-react";
 import { api, type FitResponse } from "../lib/api";
 import { useModel } from "../lib/model-context";
 import { FitChart } from "../components/fit-chart";
@@ -82,10 +82,10 @@ function ParamRow({
 }) {
   return (
     <span className="inline-flex items-baseline gap-2 rounded-lg border border-slate-700 px-2.5 py-1">
-      <span className="font-mono text-sm font-semibold text-slate-200">{name}</span>
+      <span className="text-sm font-semibold text-slate-200">{name}</span>
       {hint && <span className="text-[10px] text-slate-500">{hint}</span>}
-      <span className="font-mono text-xs text-slate-500">=</span>
-      <span className={cn("font-mono text-sm tabular-nums", accent ? "text-emerald-300" : "text-slate-300")}>
+      <span className="text-xs text-slate-500">=</span>
+      <span className={cn("text-sm tabular-nums", accent ? "text-emerald-300" : "text-slate-300")}>
         {fmt(value)}
       </span>
       {unit && <span className="text-[10px] text-slate-500">{unit}</span>}
@@ -94,7 +94,7 @@ function ParamRow({
 }
 
 export function ParametrizationPage() {
-  const { text, structure, presets, labels, setFitResult } = useModel();
+  const { text, structure, presets, labels, setFitResult, currentId, updateModel, parameters, paramDraft, setParamDraft } = useModel();
 
   // Параметры модели без популяции — кандидаты на оценку
   const evaluable = useMemo(() => {
@@ -102,33 +102,59 @@ export function ParametrizationPage() {
     return structure.parameters.filter((p) => p !== "N" && p !== "n");
   }, [structure]);
 
-  const [dataText, setDataText] = useState("");
-  const [method, setMethod] = useState<string>(FIT_METHODS[0].id);
-  const [free, setFree] = useState<string[]>(FREE_DEFAULT);
-  const [fixed, setFixed] = useState<Record<string, number>>({});
-  const [N, setN] = useState(DEFAULT_POPULATION);
-  const [result, setResult] = useState<FitResponse | null>(null);
+  // Состояние ввода/результата берём из контекста, чтобы не терять при смене вкладок
+  const { dataText, method, free, fixed, N, result, trueParams } = paramDraft;
+  const setDataText = (v: string) => setParamDraft((p) => ({ ...p, dataText: v }));
+  const setMethod = (v: string) => setParamDraft((p) => ({ ...p, method: v }));
+  const setFree = (v: string[] | ((prev: string[]) => string[])) =>
+    setParamDraft((p) => ({ ...p, free: typeof v === "function" ? v(p.free) : v }));
+  const setFixed = (v: Record<string, number> | ((prev: Record<string, number>) => Record<string, number>)) =>
+    setParamDraft((p) => ({ ...p, fixed: typeof v === "function" ? v(p.fixed) : v }));
+  const setN = (v: number) => setParamDraft((p) => ({ ...p, N: v }));
+  // Обновляем и черновик, и fitResult в контексте (для статуса модели в шапке)
+  const setResult = (v: FitResponse | null) => {
+    setParamDraft((p) => ({ ...p, result: v }));
+    setFitResult(v);
+  };
+  const setTrueParams = (v: Record<string, number> | null) => setParamDraft((p) => ({ ...p, trueParams: v }));
+
+  // Эфемерные состояния UI (ошибка/процесс) можно не сохранять между вкладками
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
-  const [trueParams, setTrueParams] = useState<Record<string, number> | null>(null);
+  const [fixNotice, setFixNotice] = useState<string | null>(null);
+  const [fixBusy, setFixBusy] = useState(false);
 
-  // Пересборка управлений при смене модели
+  const currentParamMethod = FIT_METHODS.find((m) => m.id === method) ?? FIT_METHODS[0];
+
+  // Инициализация ползунков/выбора параметров при смене модели:
+  // подставляем зафиксированные параметры из БД (если есть), иначе пресеты.
+  // Не перезаписываем черновик, если пользователь уже менял значения в этой сессии.
   useEffect(() => {
-    if (!structure || !presets) {
-      setResult(null);
-      setFitResult(null);
+    if (!structure || !presets) return;
+    const draftTouched = Object.keys(paramDraft.fixed).length > 0 || paramDraft.dataText.trim().length > 0 || paramDraft.result !== null;
+    if (draftTouched) {
+      // Только актуализируем список оцениваемых под текущую модель
+      setFree((prev) => {
+        const filtered = prev.filter((p) => evaluable.includes(p));
+        return filtered.length ? filtered : (evaluable.length > 0 ? [evaluable[0]] : prev);
+      });
       return;
     }
+    const saved = parameters?.values ?? {};
     const pv: Record<string, number> = {};
     structure.parameters.forEach((p) => {
       if (p === "N" || p === "n") return;
-      pv[p] = presets[p]?.value ?? 0.1;
+      const sv = saved[p];
+      pv[p] = typeof sv === "number" && Number.isFinite(sv) ? sv : (presets[p]?.value ?? 0.1);
     });
-    setFixed(pv);
-    setN(presets["N"]?.value ?? presets["n"]?.value ?? DEFAULT_POPULATION);
-    setFree((prev) => prev.filter((p) => evaluable.includes(p)));
-    if (evaluable.length > 0) setFree((prev) => (prev.length ? prev : [evaluable[0]]));
-  }, [text, structure, presets, evaluable]);
+    const nSaved = saved["N"] ?? saved["n"];
+    const nextN =
+      typeof nSaved === "number" && Number.isFinite(nSaved)
+        ? nSaved
+        : (presets["N"]?.value ?? presets["n"]?.value ?? DEFAULT_POPULATION);
+    const nextFree = evaluable.length > 0 ? [evaluable[0]] : [];
+    setParamDraft((prev) => ({ ...prev, fixed: pv, N: nextN, free: nextFree }));
+  }, [text, structure, presets, evaluable, currentId, parameters]);
 
   const toggleFree = (name: string) => {
     setFree((prev) => (prev.includes(name) ? prev.filter((p) => p !== name) : [...prev, name]));
@@ -142,13 +168,10 @@ export function ParametrizationPage() {
     try {
       const res = await api.fit({ text, dataText, free, fixed, N });
       setResult(res.ok ? res : null);
-      // результат оценки кладём в общую модель — статус в панели «Модель»
-      setFitResult(res.ok ? res : null);
       if (!res.ok) setError(res.error ?? "Оценка не выполнена");
     } catch (e) {
       setError(e instanceof Error ? e.message : String(e));
       setResult(null);
-      setFitResult(null);
     } finally {
       setBusy(false);
     }
@@ -173,7 +196,6 @@ export function ParametrizationPage() {
           N: res.params?.N ?? N,
         });
         setResult(fit.ok ? fit : null);
-        setFitResult(fit.ok ? fit : null);
         if (!fit.ok) setError(fit.error ?? "Оценка не выполнена");
       } else {
         setError(res.error ?? "Синтетические данные не созданы");
@@ -185,11 +207,43 @@ export function ParametrizationPage() {
     }
   };
 
+  // Фиксация подобранных параметров в БД текущей модели
+  const fixParameters = async () => {
+    if (!result?.params) return;
+    if (currentId == null) {
+      setFixNotice("Сначала сохраните модель, чтобы зафиксировать параметры.");
+      return;
+    }
+    setFixBusy(true);
+    setFixNotice(null);
+    try {
+      const err = await updateModel(currentId, {
+        parameters: {
+          values: result.params,
+          meta: {
+            rmse: result.rmse,
+            r2: result.r2,
+            target: result.target ?? "I",
+            source: "parametrization",
+            saved_at: new Date().toISOString(),
+            free: result.free ?? free,
+          },
+        },
+      });
+      setFixNotice(err ? err : "Параметры зафиксированы и сохранены в модель.");
+    } finally {
+      setFixBusy(false);
+    }
+  };
+
   const canRun = Boolean(structure) && dataText.trim().length > 0;
 
-  // Параметры результата делятся на оценённые МНК и заданные вручную
-  const fittedEntries = result ? Object.entries(result.params).filter(([k]) => free.includes(k)) : [];
-  const fixedEntries = result ? Object.entries(result.params).filter(([k]) => !free.includes(k)) : [];
+  // Параметры результата делятся на оценённые МНК и заданные вручную.
+  // Берём free из результата: после подгонки пользователь может менять
+  // галочки, а показать нужно то, что реально оценивалось.
+  const fittedNames = result?.free ?? free;
+  const fittedEntries = result ? Object.entries(result.params).filter(([k]) => fittedNames.includes(k)) : [];
+  const fixedEntries = result ? Object.entries(result.params).filter(([k]) => !fittedNames.includes(k)) : [];
 
   return (
     // Ниже xl блоки идут друг за другом (строки — по высоте контента),
@@ -293,7 +347,7 @@ export function ParametrizationPage() {
                         onCheckedChange={() => toggleFree(p)}
                         aria-label={`Оценивать параметр ${p}`}
                       />
-                      <span className="font-mono font-semibold text-slate-200">{p}</span>
+                      <span className="font-semibold text-slate-200">{p}</span>
                       {labels[p]?.ru && (
                         <span className="text-[11px] text-slate-500">{labels[p]!.ru}</span>
                       )}
@@ -361,15 +415,15 @@ export function ParametrizationPage() {
                 <div className="grid grid-cols-2 gap-2 lg:grid-cols-3">
                   <div className="rounded-lg border border-slate-800 bg-slate-800/40 p-2 text-center">
                     <p className="text-[10px] uppercase tracking-wider text-slate-500">RMSE</p>
-                    <p className="font-mono text-sm text-slate-100">{fmt(result.rmse)}</p>
+                    <p className="text-sm text-slate-100">{fmt(result.rmse)}</p>
                   </div>
                   <div className="rounded-lg border border-slate-800 bg-slate-800/40 p-2 text-center">
                     <p className="text-[10px] uppercase tracking-wider text-slate-500">R²</p>
-                    <p className="font-mono text-sm text-emerald-300">{fmt(result.r2)}</p>
+                    <p className="text-sm text-emerald-300">{fmt(result.r2)}</p>
                   </div>
                   <div className="rounded-lg border border-slate-800 bg-slate-800/40 p-2 text-center">
                     <p className="text-[10px] uppercase tracking-wider text-slate-500">Итерации</p>
-                    <p className="font-mono text-sm text-slate-100">{result.iterations}</p>
+                    <p className="text-sm text-slate-100">{result.iterations}</p>
                   </div>
                 </div>
                 <p className="text-[11px] text-slate-500">
@@ -406,7 +460,7 @@ export function ParametrizationPage() {
                     )}
                     {fixedEntries.length > 0 && (
                       <div>
-                        <p className="mb-1.5 text-[11px] font-medium text-slate-500">
+                        <p className="mb-1.5 text-[11px] font-medium text-slate-400 [.light_&]:text-slate-600">
                           Задано вручную (фиксированные)
                         </p>
                         <div className="flex flex-wrap gap-1.5">
@@ -422,6 +476,14 @@ export function ParametrizationPage() {
                         </div>
                       </div>
                     )}
+                  </div>
+                  <div className="mt-3 flex flex-wrap items-center gap-2 border-t border-slate-800 pt-3 [.light_&]:border-slate-200">
+                    <Button size="sm" variant="secondary" onClick={fixParameters} disabled={fixBusy || !result} title={currentId == null ? "Сначала сохраните модель" : "Сохранить подобранные параметры в модель"}>
+                      {fixBusy ? <Loader2 className="size-4 animate-spin" /> : <Save className="size-4" />}
+                      Зафиксировать параметры
+                    </Button>
+                    {currentId == null && <span className="text-[11px] text-amber-400 [.light_&]:text-amber-700">Сначала сохраните модель.</span>}
+                    {fixNotice && <span className="text-[11px] text-slate-300 [.light_&]:text-slate-700">{fixNotice}</span>}
                   </div>
                 </div>
               </>

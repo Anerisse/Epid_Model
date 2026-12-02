@@ -9,9 +9,9 @@ const buttonVariants = cva(
     variants: {
       variant: {
         default: "bg-emerald-500 text-emerald-950 hover:bg-emerald-400 shadow-sm shadow-emerald-500/20",
-        secondary: "bg-slate-800 text-slate-100 hover:bg-slate-700 border border-slate-700",
-        outline: "border border-slate-700 text-slate-200 hover:bg-slate-800 hover:border-slate-600",
-        ghost: "text-slate-300 hover:bg-slate-800 hover:text-slate-100",
+        secondary: "bg-slate-800 text-slate-100 hover:bg-slate-700 border border-slate-700 [.light_&]:text-slate-200 [.light_&]:hover:bg-slate-900/70",
+        outline: "border border-slate-700 text-slate-200 hover:bg-slate-800 hover:border-slate-600 [.light_&]:hover:bg-slate-900 [.light_&]:hover:text-slate-200",
+        ghost: "text-slate-300 hover:bg-slate-800 hover:text-slate-100 [.light_&]:hover:bg-slate-900 [.light_&]:hover:text-slate-200",
         destructive: "bg-rose-500/10 text-rose-300 border border-rose-500/30 hover:bg-rose-500/20",
         amber: "bg-amber-500 text-amber-950 hover:bg-amber-400 shadow-sm shadow-amber-500/20",
       },

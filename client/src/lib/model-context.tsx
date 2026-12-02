@@ -15,7 +15,8 @@ import {
   useState,
   type ReactNode,
 } from "react";
-import { api, type AssumptionCheck, type AssumptionsState, type DiagramLayout, type FitResponse, type LabelsMap, type ModelRecord, type ModelStructure, type ParamPreset } from "./api";
+import { api, type AssumptionCheck, type AssumptionsState, type DiagramLayout, type FitResponse, type LabelsMap, type ModelParameters, type ModelRecord, type ModelStructure, type ParamPreset, type VerifyResponse } from "./api";
+import { mergeTermLabels } from "./term-dictionary";
 
 // Текст SIR по умолчанию, если в базе ещё нет ни одной модели
 const DEFAULT_MODEL_TEXT = [
@@ -28,6 +29,54 @@ const DEFAULT_MODEL_TEXT = [
 // Пустые допущения — для новой модели или записи без них
 function emptyAssumptions(): AssumptionsState {
   return { items: {}, notes: "" };
+}
+
+// Черновик параметризации: введённые данные и настройки подбора.
+// Хранится в контексте, чтобы не теряться при переключении вкладок.
+export interface ParamDraft {
+  dataText: string;
+  method: string;
+  free: string[];
+  fixed: Record<string, number>;
+  N: number;
+  result: FitResponse | null;
+  trueParams: Record<string, number> | null;
+}
+
+// Черновик параметризации по умолчанию (пустые данные, базовый метод)
+export function defaultParamDraft(): ParamDraft {
+  return {
+    dataText: "",
+    method: "least-squares",
+    free: ["β", "γ"],
+    fixed: {},
+    N: 10000,
+    result: null,
+    trueParams: null,
+  };
+}
+
+// Черновик верификации: настройки, введённые данные и результат расчёта.
+// Хранится в контексте, чтобы не теряться при переключении вкладок.
+export interface VerifyDraft {
+  target: string;
+  dataText: string;
+  holdoutPct: number;
+  cvFolds: number;
+  horizon: number;
+  result: VerifyResponse | null;
+}
+
+// Черновик верификации по умолчанию
+export function defaultVerifyDraft(): VerifyDraft {
+  return {
+    target: "I",
+    dataText: "",
+    holdoutPct: 20,
+    cvFolds: 5,
+    horizon: 120,
+    result: null,
+  };
 }
 
 interface ModelContextValue {
@@ -46,6 +95,12 @@ interface ModelContextValue {
   assumptionChecks: AssumptionCheck[];
   /** Подтверждённые галочки и свободные заметки исследователя */
   assumptions: AssumptionsState;
+  /** Зафиксированные значения параметров сохранённой модели */
+  parameters: ModelParameters | null;
+  /** Черновик параметризации (данные, настройки, результат) — не теряется при смене вкладок */
+  paramDraft: ParamDraft;
+  /** Черновик верификации (данные, настройки, результат) — не теряется при смене вкладок */
+  verifyDraft: VerifyDraft;
   /** id модели в БД, если текущая модель уже сохранена (иначе null) */
   currentId: number | null;
   setText: (t: string) => void;
@@ -53,15 +108,22 @@ interface ModelContextValue {
   setLabels: (l: LabelsMap) => void;
   setFitResult: (r: FitResponse | null) => void;
   setAssumptions: (a: AssumptionsState) => void;
+  setParameters: (p: ModelParameters | null) => void;
+  setParamDraft: (d: ParamDraft | ((prev: ParamDraft) => ParamDraft)) => void;
+  setVerifyDraft: (d: VerifyDraft | ((prev: VerifyDraft) => VerifyDraft)) => void;
   refresh: () => void;
-  /** Создаёт модель в БД; без аргументов берутся текущие текст, название и названия */
+  /**
+   * Сохраняет модель: без аргументов обновляет текущую (если она уже
+   * сохранена) либо создаёт новую; с аргументами — всегда создаёт запись.
+   */
   save: (opts?: {
     name?: string;
     raw_text?: string;
     labels?: LabelsMap;
     assumptions?: AssumptionsState;
+    parameters?: ModelParameters | null;
   }) => Promise<string | null>;
-  /** Обновляет сохранённую модель (название, уравнение, названия терминов, допущения) */
+  /** Обновляет сохранённую модель (название, уравнение, названия терминов, допущения, параметры) */
   updateModel: (
     id: number,
     patch: {
@@ -69,6 +131,7 @@ interface ModelContextValue {
       raw_text?: string;
       labels?: LabelsMap;
       assumptions?: AssumptionsState;
+      parameters?: ModelParameters | null;
     },
   ) => Promise<string | null>;
   remove: (id: number) => Promise<void>;
@@ -85,20 +148,38 @@ export function useModel(): ModelContextValue {
 }
 
 export function ModelProvider({ children }: { children: ReactNode }) {
-  const [text, setText] = useState("");
+  const [text, _setText] = useState("");
   const [name, setName] = useState("");
   const [structure, setStructure] = useState<ModelStructure | null>(null);
   const [presets, setPresets] = useState<Record<string, ParamPreset> | null>(null);
   const [diagram, setDiagram] = useState<DiagramLayout | null>(null);
   const [parseError, setParseError] = useState<string | null>(null);
   const [models, setModels] = useState<ModelRecord[]>([]);
-  const [fitResult, setFitResult] = useState<FitResponse | null>(null);
+  // Черновики этапов — переживают смену вкладок в рамках одной модели
+  const [paramDraft, setParamDraft] = useState<ParamDraft>(defaultParamDraft());
+  const [verifyDraft, setVerifyDraft] = useState<VerifyDraft>(defaultVerifyDraft());
   const [labels, setLabels] = useState<LabelsMap>({});
   const [assumptionChecks, setAssumptionChecks] = useState<AssumptionCheck[]>([]);
   const [assumptions, setAssumptionsState] = useState<AssumptionsState>(emptyAssumptions);
+  const [parameters, setParameters] = useState<ModelParameters | null>(null);
   const [currentId, setCurrentId] = useState<number | null>(null);
   const [loading, setLoading] = useState(true);
   const assumptionsTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  // Совместимость: результат подбора и его сеттер, привязанные к черновику.
+  // Новая подгонка делает прежний отчёт верификации неактуальным.
+  const fitResult = paramDraft.result;
+  const setFitResult = useCallback((r: FitResponse | null) => {
+    setParamDraft((prev) => ({ ...prev, result: r }));
+    setVerifyDraft((prev) => ({ ...prev, result: null }));
+  }, []);
+
+  // При смене текста модели сбрасываем черновики/результаты этапов
+  const setText = useCallback((t: string) => {
+    setParamDraft(defaultParamDraft());
+    setVerifyDraft(defaultVerifyDraft());
+    _setText(t);
+  }, []);
 
   // Загрузка списка моделей при старте; если модели есть — открываем
   // последнюю сохранённую, как в legacy-интерфейсе
@@ -111,15 +192,16 @@ export function ModelProvider({ children }: { children: ReactNode }) {
         setModels(list);
         const last = list[0];
         if (!last) {
-          setText((prev) => prev || DEFAULT_MODEL_TEXT);
+          _setText((prev) => prev || DEFAULT_MODEL_TEXT);
           return;
         }
-        setText((prev) => prev || last.raw_text);
+        _setText((prev) => prev || last.raw_text);
         setName((prev) => prev || last.name);
-        // Подтягиваем названия терминов и допущения последней модели
+        // Подтягиваем названия терминов, допущения и параметры последней модели
         setLabels(last.labels ?? {});
         setCurrentId(last.id);
         setAssumptionsState(last.assumptions ?? emptyAssumptions());
+        setParameters(last.parameters ?? null);
       })
       .catch(() => setModels([]))
       .finally(() => alive && setLoading(false));
@@ -128,12 +210,13 @@ export function ModelProvider({ children }: { children: ReactNode }) {
     };
   }, []);
 
-  // Разбор текста на сервере с дебаунсом (300 мс)
+  // Разбор текста на сервере с дебаунсом (300 мс). Номер запроса не даёт
+  // старому ответу перезаписать структуру свежего текста.
   const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const parseSeq = useRef(0);
   useEffect(() => {
     if (timer.current) clearTimeout(timer.current);
-    // Модель изменилась — прежняя оценка параметров к ней не относится
-    setFitResult(null);
+    const requestId = ++parseSeq.current;
     if (!text.trim()) {
       setStructure(null);
       setDiagram(null);
@@ -145,6 +228,7 @@ export function ModelProvider({ children }: { children: ReactNode }) {
       api
         .parse(text)
         .then((res) => {
+          if (requestId !== parseSeq.current) return;
           if (res.ok && res.structure && res.diagram && res.presets) {
             setStructure(res.structure);
             setDiagram(res.diagram);
@@ -159,6 +243,7 @@ export function ModelProvider({ children }: { children: ReactNode }) {
           }
         })
         .catch((err) => {
+          if (requestId !== parseSeq.current) return;
           setStructure(null);
           setDiagram(null);
           setAssumptionChecks([]);
@@ -167,6 +252,7 @@ export function ModelProvider({ children }: { children: ReactNode }) {
     }, 300);
     return () => {
       if (timer.current) clearTimeout(timer.current);
+      parseSeq.current++;
     };
   }, [text]);
 
@@ -204,93 +290,7 @@ export function ModelProvider({ children }: { children: ReactNode }) {
     [currentId, models, text],
   );
 
-  const save = useCallback(
-    async (opts?: {
-      name?: string;
-      raw_text?: string;
-      labels?: LabelsMap;
-      assumptions?: AssumptionsState;
-    }): Promise<string | null> => {
-      const finalName = (opts?.name ?? name).trim();
-      const finalText = opts?.raw_text ?? text;
-      const finalAssumptions = opts?.assumptions ?? assumptions;
-      let finalLabels = opts?.labels ?? labels;
-      // При сохранении добираем названия из словаря для известных символов
-      const dictC: Record<string, { ru: string; en: string }> = {
-        S: { ru: "Восприимчивые", en: "Susceptible" },
-        E: { ru: "Латентно инфицированные", en: "Exposed" },
-        I: { ru: "Инфицированные", en: "Infectious" },
-        R: { ru: "Выздоровевшие", en: "Recovered" },
-        D: { ru: "Умершие", en: "Deceased" },
-        A: { ru: "Асимптоматические", en: "Asymptomatic" },
-        H: { ru: "Госпитализированные", en: "Hospitalized" },
-        Q: { ru: "Карантин", en: "Quarantined" },
-        V: { ru: "Вакцинированные", en: "Vaccinated" },
-        C: { ru: "Карциномные/контакты", en: "Carriers" },
-        M: { ru: "Материнский иммунитет", en: "Maternal immunity" },
-        J: { ru: "Изолированные", en: "Isolated" },
-      };
-      const dictP: Record<string, { ru: string; en: string }> = {
-        beta: { ru: "Коэффициент заражения", en: "Transmission rate" },
-        "\u03B2": { ru: "Коэффициент заражения", en: "Transmission rate" },
-        gamma: { ru: "Коэффициент выздоровления", en: "Recovery rate" },
-        "\u03B3": { ru: "Коэффициент выздоровления", en: "Recovery rate" },
-        sigma: { ru: "Коэффициент инкубации", en: "Incubation rate" },
-        "\u03C3": { ru: "Коэффициент инкубации", en: "Incubation rate" },
-        mu: { ru: "Естественная смертность/рождаемость", en: "Natural mortality/birth" },
-        "\u03BC": { ru: "Естественная смертность/рождаемость", en: "Natural mortality/birth" },
-        nu: { ru: "Коэффициент потери иммунитета", en: "Loss of immunity" },
-        "\u03BD": { ru: "Коэффициент потери иммунитета", en: "Loss of immunity" },
-        alpha: { ru: "Коэффициент смертности", en: "Disease-induced mortality" },
-        "\u03B1": { ru: "Коэффициент смертности", en: "Disease-induced mortality" },
-        delta: { ru: "Коэффициент карантина/изоляции", en: "Quarantine/isolation" },
-        "\u03B4": { ru: "Коэффициент карантина/изоляции", en: "Quarantine/isolation" },
-        epsilon: { ru: "Коэффициент госпитализации", en: "Hospitalization" },
-        "\u03B5": { ru: "Коэффициент госпитализации", en: "Hospitalization" },
-        lambda: { ru: "Коэффициент вакцинации", en: "Vaccination rate" },
-        "\u03BB": { ru: "Коэффициент вакцинации", en: "Vaccination rate" },
-        rho: { ru: "Коэффициент контактов", en: "Contact rate" },
-        "\u03C1": { ru: "Коэффициент контактов", en: "Contact rate" },
-      };
-      const merged: LabelsMap = { ...finalLabels };
-      const compRe = /d([A-Za-z])\/dt|([A-Za-z])\s*'=|∂([A-Za-z])\/∂t/gi;
-      for (const m of finalText.matchAll(compRe)) {
-        const n = m[1] || m[2] || m[3];
-        if (!n || n === "N" || n === "n") continue;
-        if (dictC[n] && !merged[n]?.ru && !merged[n]?.en) merged[n] = dictC[n];
-      }
-      const tokens = finalText.match(/[A-Za-zΑ-Ωα-ω]+/g) || [];
-      const seen = new Set<string>();
-      for (const t of tokens) {
-        if (seen.has(t)) continue;
-        seen.add(t);
-        if (t === "N" || t === "n") continue;
-        if (dictP[t] && !merged[t]?.ru && !merged[t]?.en) merged[t] = dictP[t];
-      }
-      finalLabels = merged;
-      if (!finalName || !finalText.trim()) return "Введите название и текст системы ОДУ";
-      try {
-        const created = await api.models.create(finalName, finalText, finalLabels, finalAssumptions);
-        setModels((prev) => [created, ...prev]);
-        setCurrentId(created.id);
-        // При сохранении из редактора — принимаем правки как текущую модель
-        if (opts) {
-          setName(created.name);
-          setText(created.raw_text);
-          setLabels(created.labels ?? {});
-          setAssumptionsState(created.assumptions ?? finalAssumptions);
-        } else {
-          setName("");
-        }
-        return null;
-      } catch (err) {
-        return err instanceof Error ? err.message : String(err);
-      }
-    },
-    [name, text, labels, assumptions],
-  );
-
-  // Обновление сохранённой модели: название, уравнение, названия терминов, допущения
+  // Обновление сохранённой модели: название, уравнение, названия терминов, допущения, параметры
   const updateModel = useCallback(
     async (
       id: number,
@@ -299,6 +299,7 @@ export function ModelProvider({ children }: { children: ReactNode }) {
         raw_text?: string;
         labels?: LabelsMap;
         assumptions?: AssumptionsState;
+        parameters?: ModelParameters | null;
       },
     ): Promise<string | null> => {
       try {
@@ -306,76 +307,73 @@ export function ModelProvider({ children }: { children: ReactNode }) {
         if (patch.labels || patch.raw_text !== undefined) {
           const srcText = patch.raw_text !== undefined ? patch.raw_text : text;
           const base = patch.labels ?? labels;
-          const dictC: Record<string, { ru: string; en: string }> = {
-            S: { ru: "Восприимчивые", en: "Susceptible" },
-            E: { ru: "Латентно инфицированные", en: "Exposed" },
-            I: { ru: "Инфицированные", en: "Infectious" },
-            R: { ru: "Выздоровевшие", en: "Recovered" },
-            D: { ru: "Умершие", en: "Deceased" },
-            A: { ru: "Асимптоматические", en: "Asymptomatic" },
-            H: { ru: "Госпитализированные", en: "Hospitalized" },
-            Q: { ru: "Карантин", en: "Quarantined" },
-            V: { ru: "Вакцинированные", en: "Vaccinated" },
-            C: { ru: "Карциномные/контакты", en: "Carriers" },
-            M: { ru: "Материнский иммунитет", en: "Maternal immunity" },
-            J: { ru: "Изолированные", en: "Isolated" },
-          };
-          const dictP: Record<string, { ru: string; en: string }> = {
-            beta: { ru: "Коэффициент заражения", en: "Transmission rate" },
-            "\u03B2": { ru: "Коэффициент заражения", en: "Transmission rate" },
-            gamma: { ru: "Коэффициент выздоровления", en: "Recovery rate" },
-            "\u03B3": { ru: "Коэффициент выздоровления", en: "Recovery rate" },
-            sigma: { ru: "Коэффициент инкубации", en: "Incubation rate" },
-            "\u03C3": { ru: "Коэффициент инкубации", en: "Incubation rate" },
-            mu: { ru: "Естественная смертность/рождаемость", en: "Natural mortality/birth" },
-            "\u03BC": { ru: "Естественная смертность/рождаемость", en: "Natural mortality/birth" },
-            nu: { ru: "Коэффициент потери иммунитета", en: "Loss of immunity" },
-            "\u03BD": { ru: "Коэффициент потери иммунитета", en: "Loss of immunity" },
-            alpha: { ru: "Коэффициент смертности", en: "Disease-induced mortality" },
-            "\u03B1": { ru: "Коэффициент смертности", en: "Disease-induced mortality" },
-            delta: { ru: "Коэффициент карантина/изоляции", en: "Quarantine/isolation" },
-            "\u03B4": { ru: "Коэффициент карантина/изоляции", en: "Quarantine/isolation" },
-            epsilon: { ru: "Коэффициент госпитализации", en: "Hospitalization" },
-            "\u03B5": { ru: "Коэффициент госпитализации", en: "Hospitalization" },
-            lambda: { ru: "Коэффициент вакцинации", en: "Vaccination rate" },
-            "\u03BB": { ru: "Коэффициент вакцинации", en: "Vaccination rate" },
-            rho: { ru: "Коэффициент контактов", en: "Contact rate" },
-            "\u03C1": { ru: "Коэффициент контактов", en: "Contact rate" },
-          };
-          const merged: LabelsMap = { ...base };
-          const compRe = /d([A-Za-z])\/dt|([A-Za-z])\s*'=|∂([A-Za-z])\/∂t/gi;
-          for (const m of srcText.matchAll(compRe)) {
-            const n = m[1] || m[2] || m[3];
-            if (!n || n === "N" || n === "n") continue;
-            if (dictC[n] && !merged[n]?.ru && !merged[n]?.en) merged[n] = dictC[n];
-          }
-          const tokens = srcText.match(/[A-Za-zΑ-Ωα-ω]+/g) || [];
-          const seen = new Set<string>();
-          for (const t of tokens) {
-            if (seen.has(t)) continue;
-            seen.add(t);
-            if (t === "N" || t === "n") continue;
-            if (dictP[t] && !merged[t]?.ru && !merged[t]?.en) merged[t] = dictP[t];
-          }
-          patchToSend = { ...patch, labels: merged };
+          patchToSend = { ...patch, labels: mergeTermLabels(srcText, base) };
         }
         const updated = await api.models.update(id, patchToSend);
         setModels((prev) => prev.map((m) => (m.id === id ? updated : m)));
         if (id === currentId) {
           if (patch.name !== undefined) setName(updated.name);
-          if (patch.raw_text !== undefined) setText(updated.raw_text);
+          // Текст меняем только при реальном изменении: setText сбрасывает
+          // черновики этапов (результаты подгонки и верификации).
+          if (patch.raw_text !== undefined && patch.raw_text !== text) setText(updated.raw_text);
           if (patchToSend.labels !== undefined) setLabels(updated.labels ?? patchToSend.labels);
           if (patch.assumptions !== undefined) {
             if (assumptionsTimer.current) clearTimeout(assumptionsTimer.current);
             setAssumptionsState(updated.assumptions ?? patch.assumptions);
           }
+          if (patch.parameters !== undefined) setParameters(updated.parameters ?? null);
         }
         return null;
       } catch (err) {
         return err instanceof Error ? err.message : String(err);
       }
     },
-    [currentId],
+    [currentId, text, labels],
+  );
+
+  const save = useCallback(
+    async (opts?: {
+      name?: string;
+      raw_text?: string;
+      labels?: LabelsMap;
+      assumptions?: AssumptionsState;
+      parameters?: ModelParameters | null;
+    }): Promise<string | null> => {
+      const finalName = (opts?.name ?? name).trim();
+      const finalText = opts?.raw_text ?? text;
+      const finalAssumptions = opts?.assumptions ?? assumptions;
+      const finalParameters = opts?.parameters ?? null;
+      // Добираем названия из словаря для известных символов
+      const finalLabels = mergeTermLabels(finalText, opts?.labels ?? labels);
+      if (!finalName || !finalText.trim()) return "Введите название и текст системы ОДУ";
+
+      // Без opts — это кнопка «Сохранить»: обновляем уже сохранённую
+      // модель, чтобы не плодить дубликаты. С opts — явное создание новой
+      // записи (окно редактора для ещё не сохранённой модели).
+      if (!opts && currentId !== null) {
+        return updateModel(currentId, {
+          name: finalName,
+          raw_text: finalText,
+          labels: finalLabels,
+          assumptions: finalAssumptions,
+        });
+      }
+
+      try {
+        const created = await api.models.create(finalName, finalText, finalLabels, finalAssumptions, finalParameters ?? undefined);
+        setModels((prev) => [created, ...prev]);
+        setCurrentId(created.id);
+        setName(created.name);
+        setText(created.raw_text);
+        setLabels(created.labels ?? {});
+        setAssumptionsState(created.assumptions ?? finalAssumptions);
+        setParameters(created.parameters ?? finalParameters ?? null);
+        return null;
+      } catch (err) {
+        return err instanceof Error ? err.message : String(err);
+      }
+    },
+    [name, text, labels, assumptions, parameters, currentId, updateModel],
   );
 
   const remove = useCallback(
@@ -396,9 +394,12 @@ export function ModelProvider({ children }: { children: ReactNode }) {
     // перезапишет только что загруженные данные.
     if (assumptionsTimer.current) clearTimeout(assumptionsTimer.current);
     setName(m.name);
-    setText(m.raw_text);
+    _setText(m.raw_text);
+    setParamDraft(defaultParamDraft());
+    setVerifyDraft(defaultVerifyDraft());
     setLabels(m.labels ?? {});
     setAssumptionsState(m.assumptions ?? emptyAssumptions());
+    setParameters(m.parameters ?? null);
     setCurrentId(m.id);
   }, []);
 
@@ -416,12 +417,18 @@ export function ModelProvider({ children }: { children: ReactNode }) {
         labels,
         assumptionChecks,
         assumptions,
+        parameters,
+        paramDraft,
+        verifyDraft,
         currentId,
         setText,
         setName,
         setLabels,
         setFitResult,
         setAssumptions,
+        setParameters,
+        setParamDraft,
+        setVerifyDraft,
         refresh,
         save,
         updateModel,

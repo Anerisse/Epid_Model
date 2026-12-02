@@ -24,7 +24,7 @@ interface Step {
 }
 
 export function ModelStatus() {
-  const { text, name, structure, fitResult, models, labels, assumptions, currentId } = useModel();
+  const { text, name, structure, fitResult, verifyDraft, models, labels, assumptions, parameters, currentId } = useModel();
   const navigate = useNavigate();
   const [open, setOpen] = useState(false);
   const [editorOpen, setEditorOpen] = useState(false);
@@ -79,8 +79,10 @@ export function ModelStatus() {
     {
       id: "verify",
       title: "Верифицирована",
-      done: false,
-      detail: "Раздел «Верификация» в разработке",
+      done: Boolean(verifyDraft.result?.ok && verifyDraft.result.verdict),
+      detail: verifyDraft.result?.verdict
+        ? `Вердикт: ${verifyDraft.result.verdict.title}`
+        : "Проведите проверку в разделе «Верификация»",
     },
   ];
 
@@ -108,8 +110,9 @@ export function ModelStatus() {
           raw_text: saved.raw_text,
           labels: saved.labels ?? {},
           assumptions: saved.assumptions ?? null,
+          parameters: saved.parameters ?? null,
         }
-      : { id: null, name, raw_text: text, labels, assumptions };
+      : { id: null, name, raw_text: text, labels, assumptions, parameters };
 
   return (
     <div ref={rootRef} className="relative min-w-0">
@@ -127,7 +130,7 @@ export function ModelStatus() {
         </span>
         <span className="min-w-0 flex-1 truncate text-xs font-semibold text-slate-100">{title}</span>
         <span
-          className="shrink-0 font-mono text-[11px] tabular-nums text-slate-400"
+          className="shrink-0 text-[11px] tabular-nums text-slate-400"
           title={`Пройдено этапов: ${doneCount} из ${steps.length}`}
         >
           {doneCount}/{steps.length}
@@ -158,7 +161,7 @@ export function ModelStatus() {
               </p>
               <p className="truncate text-sm font-semibold text-slate-100">{title}</p>
             </div>
-            <span className="shrink-0 rounded-full border border-slate-700 px-2 py-0.5 font-mono text-[11px] text-slate-400">
+            <span className="shrink-0 rounded-full border border-slate-700 px-2 py-0.5 text-[11px] text-slate-400">
               {doneCount}/{steps.length} этапов
             </span>
           </div>

@@ -6,6 +6,7 @@ import { NextResponse } from "next/server";
 import { parseOdeSystemSafe, lightStructure } from "@/core/parser";
 import { sanitizeLabels } from "@/core/labels";
 import { sanitizeAssumptions } from "@/core/assumptions";
+import { sanitizeParameters } from "@/core/parameters";
 import { deleteModel, getModel, updateModel } from "@/lib/db";
 
 export const dynamic = "force-dynamic";
@@ -24,7 +25,7 @@ export async function GET(_request: Request, { params }: { params: Promise<{ id:
   return NextResponse.json(model);
 }
 
-// Частичное обновление name / raw_text / labels (структура пересчитывается)
+// Частичное обновление name/raw_text/labels/assumptions/parameters (структура пересчитывается)
 export async function PATCH(request: Request, { params }: { params: Promise<{ id: string }> }) {
   const { id } = await params;
   const num = Number(id);
@@ -39,6 +40,7 @@ export async function PATCH(request: Request, { params }: { params: Promise<{ id
     structure?: unknown | null;
     labels?: ReturnType<typeof sanitizeLabels> | null;
     assumptions?: ReturnType<typeof sanitizeAssumptions>;
+    parameters?: ReturnType<typeof sanitizeParameters>;
   } = {};
   if (body?.name !== undefined) patch.name = String(body.name);
   if (body?.raw_text !== undefined) {
@@ -53,6 +55,10 @@ export async function PATCH(request: Request, { params }: { params: Promise<{ id
   // Допущения модели и свободные заметки исследователя
   if (body?.assumptions !== undefined) {
     patch.assumptions = body.assumptions === null ? null : sanitizeAssumptions(body.assumptions);
+  }
+  // Зафиксированные значения параметров модели
+  if (body?.parameters !== undefined) {
+    patch.parameters = body.parameters === null ? null : sanitizeParameters(body.parameters);
   }
 
   const model = updateModel(num, patch);

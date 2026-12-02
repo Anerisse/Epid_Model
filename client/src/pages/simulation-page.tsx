@@ -37,7 +37,7 @@ function fmt(v: number): string {
 }
 
 export function SimulationPage() {
-  const { text, structure, presets, labels } = useModel();
+  const { text, structure, presets, labels, parameters, fitResult } = useModel();
 
   const [paramValues, setParamValues] = useState<Record<string, number>>({});
   const [initial, setInitial] = useState<Record<string, number>>({});
@@ -47,7 +47,9 @@ export function SimulationPage() {
   const [error, setError] = useState<string | null>(null);
   const [pending, setPending] = useState(false);
 
-  // Инициализация ползунков при смене текста/структуры модели
+  // Инициализация ползунков при смене текста/структуры модели.
+  // Приоритет значений: свежая подгонка → зафиксированные в модели
+  // параметры → пресеты. Так оценки из «Параметризации» не теряются.
   useEffect(() => {
     if (!structure || !presets) {
       setResult(null);
@@ -56,13 +58,20 @@ export function SimulationPage() {
       setInitial({});
       return;
     }
-    const N = presets["N"]?.value ?? presets["n"]?.value ?? DEFAULT_POPULATION;
+    const saved = { ...(parameters?.values ?? {}), ...(fitResult?.params ?? {}) };
+    const N =
+      saved["N"] ??
+      saved["n"] ??
+      presets["N"]?.value ??
+      presets["n"]?.value ??
+      DEFAULT_POPULATION;
     const pv: Record<string, number> = {};
     structure.parameters.forEach((p) => {
       // Население не хранится среди настраиваемых параметров — оно
       // пересчитывается из начальных условий ниже.
       if (isPopulationParam(p)) return;
-      pv[p] = presets[p]?.value ?? 1;
+      const v = saved[p];
+      pv[p] = typeof v === "number" && Number.isFinite(v) ? v : (presets[p]?.value ?? 1);
     });
     setParamValues(pv);
     const iv: Record<string, number> = {};
@@ -71,7 +80,7 @@ export function SimulationPage() {
     });
     setInitial(iv);
     setHorizon(100);
-  }, [text, structure, presets]);
+  }, [text, structure, presets, parameters, fitResult]);
 
   // Население N = сумма начальных значений всех компартментов.
   // Это согласуется со смыслом N в ОДУ (β·S·I/N): отдельного ползунка
@@ -195,7 +204,7 @@ export function SimulationPage() {
                   <div className="space-y-1">
                     <div className="flex items-baseline justify-between gap-2">
                       <span
-                        className="font-mono text-xs font-semibold text-slate-200"
+                        className="text-xs font-semibold text-slate-200"
                         title="Население — сумма начальных значений всех компартментов"
                       >
                         N
@@ -207,7 +216,7 @@ export function SimulationPage() {
                         readOnly
                         value={fmt(population)}
                         aria-label="Население N — сумма начальных значений компартментов"
-                        className="h-8 flex-1 bg-ink-800/60 font-mono text-xs text-slate-300"
+                        className="h-8 flex-1 bg-ink-800/60 text-xs text-slate-300"
                       />
                       <span className="shrink-0 text-[11px] text-slate-500">чел.</span>
                     </div>
@@ -293,19 +302,19 @@ export function SimulationPage() {
             <CardContent className="flex items-stretch divide-x divide-slate-800 text-center">
               <div className="flex-1 px-2 py-1.5">
                 <p className="text-[10px] font-semibold uppercase tracking-wider text-slate-500">Пик I</p>
-                <p className="font-mono text-sm text-slate-100">
+                <p className="text-sm text-slate-100">
                   {result.stats.peakValue !== null ? `${fmt(result.stats.peakValue)} чел.` : "—"}
                 </p>
               </div>
               <div className="flex-1 px-2 py-1.5">
                 <p className="text-[10px] font-semibold uppercase tracking-wider text-slate-500">День пика</p>
-                <p className="font-mono text-sm text-slate-100">
+                <p className="text-sm text-slate-100">
                   {result.stats.peakDay !== null ? `${fmt(result.stats.peakDay)} дн.` : "—"}
                 </p>
               </div>
               <div className="flex-1 px-2 py-1.5">
                 <p className="text-[10px] font-semibold uppercase tracking-wider text-slate-500">Выздоровели</p>
-                <p className="font-mono text-sm text-slate-100">
+                <p className="text-sm text-slate-100">
                   {result.stats.recovered !== null ? `${fmt(result.stats.recovered)} чел.` : "—"}
                 </p>
               </div>

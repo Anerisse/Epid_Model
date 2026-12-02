@@ -1,26 +1,29 @@
 // ============================================================
 // components/model-editor-dialog.tsx — окно редактирования модели:
 // название, текст системы ОДУ, пользовательские названия
-// компартментов и параметров (русский и английский варианты)
-// и допущения модели (галочки + заметки).
+// компартментов и параметров (русский и английский варианты),
+// допущения модели и зафиксированные значения параметров.
 //
 // Открывается по клику на модель в списке сохранённых и по
-// карандашику в блоке «Структура модели». Компартменты, параметры
+// карандашику в карточке статуса модели. Компартменты, параметры
 // и подсказки по допущениям подбираются разбором текущего текста
-// ОДУ (сервер, /api/parse); допущения правятся локально и попадают
-// в БД только по кнопке «Сохранить в базу».
+// ОДУ (сервер, /api/parse); правки попадают в БД только по
+// кнопке «Сохранить в базу» или в рабочую модель — «В редактор модели».
+// Секции сворачиваются и по умолчанию свёрнуты.
 // ============================================================
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { createPortal } from "react-dom";
-import { Loader2, Pencil, Save, Upload, X } from "lucide-react";
+import { ChevronDown, Loader2, Pencil, Save, Upload, X } from "lucide-react";
 import {
   api,
   type AssumptionCheck,
   type AssumptionsState,
   type LabelsMap,
+  type ModelParameters,
   type ModelStructure,
 } from "../lib/api";
 import { useModel } from "../lib/model-context";
+import { cn } from "../lib/utils";
 import { ModelAssumptions } from "./model-assumptions";
 import { Button } from "./ui/button";
 import { Input } from "./ui/input";
@@ -35,11 +38,49 @@ export interface EditTarget {
   labels: LabelsMap;
   /** Допущения сохранённой модели — переносятся обратно в рабочую модель */
   assumptions: AssumptionsState | null;
+  /** Зафиксированные параметры модели (значения + метаданные подбора) */
+  parameters: ModelParameters | null;
 }
 
 interface ModelEditorDialogProps {
   target: EditTarget | null;
   onClose: () => void;
+}
+
+// Раскрывающаяся секция редактора: единый стиль, по умолчанию свёрнута
+function Section({
+  title,
+  children,
+  defaultOpen = false,
+  hint,
+}: {
+  title: string;
+  children: ReactNode;
+  defaultOpen?: boolean;
+  hint?: string;
+}) {
+  const [open, setOpen] = useState(defaultOpen);
+  return (
+    <div className="rounded-lg border border-slate-800 bg-ink-900/30 [.light_&]:border-slate-200 [.light_&]:bg-slate-50/60">
+      <button
+        type="button"
+        onClick={() => setOpen((v) => !v)}
+        className="flex w-full items-center gap-2 px-3 py-2 text-left text-xs font-semibold text-slate-200 transition-colors hover:bg-slate-800/40 [.light_&]:text-slate-300 [.light_&]:hover:bg-slate-900/70 [.light_&]:hover:text-slate-300"
+        aria-expanded={open}
+      >
+        <ChevronDown
+          className={cn("size-4 shrink-0 text-slate-400 transition-transform [.light_&]:text-slate-400", !open && "-rotate-90")}
+        />
+        <span className="flex-1">{title}</span>
+        {hint && (
+          <span className="text-[11px] font-normal text-slate-500 [.light_&]:text-slate-400">{hint}</span>
+        )}
+      </button>
+      {open && (
+        <div className="border-t border-slate-800 px-3 py-3 [.light_&]:border-slate-200">{children}</div>
+      )}
+    </div>
+  );
 }
 
 export function ModelEditorDialog({ target, onClose }: ModelEditorDialogProps) {
@@ -51,15 +92,17 @@ export function ModelEditorDialog({ target, onClose }: ModelEditorDialogProps) {
     setText: applyText,
     setLabels: applyLabels,
     setAssumptions: applyAssumptions,
+    setParameters: applyParameters,
   } = useModel();
   const [name, setNameLocal] = useState("");
   const [rawText, setRawText] = useState("");
   const [labels, setLabelsLocal] = useState<LabelsMap>({});
   const [structure, setStructure] = useState<ModelStructure | null>(null);
-  // Допущения редактируются локально: в БД (или в рабочую модель) они
-  // попадают по кнопкам «Сохранить в базу» / «В редактор модели»
+  // Допущения и параметры редактируются/хранятся локально: в БД (или в
+  // рабочую модель) они попадают по кнопкам снизу
   const [assumptions, setAssumptionsLocal] = useState<AssumptionsState>({ items: {}, notes: "" });
   const [assumptionChecks, setAssumptionChecks] = useState<AssumptionCheck[]>([]);
+  const [parameters, setParametersLocal] = useState<ModelParameters | null>(null);
   const [parseError, setParseError] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
@@ -72,6 +115,7 @@ export function ModelEditorDialog({ target, onClose }: ModelEditorDialogProps) {
     setRawText(target.raw_text);
     setLabelsLocal(target.labels ?? {});
     setAssumptionsLocal(target.assumptions ?? { items: {}, notes: "" });
+    setParametersLocal(target.parameters ?? null);
     setError(null);
     setParseError(null);
   }, [target]);
@@ -126,14 +170,18 @@ export function ModelEditorDialog({ target, onClose }: ModelEditorDialogProps) {
     return structure.compartments.map((c) => c.name);
   }, [structure]);
 
-  const parameters = useMemo(() => {
+  const coeffs = useMemo(() => {
     if (!structure) return [] as string[];
     const compSet = new Set(compartments);
     // N — численность популяции, обычно название не требуется
     return structure.parameters.filter((p) => !compSet.has(p) && p !== "N" && p !== "n");
   }, [structure, compartments]);
 
-  const hasTerms = compartments.length > 0 || parameters.length > 0;
+  const hasTerms = compartments.length > 0 || coeffs.length > 0;
+  const paramEntries = useMemo(
+    () => (parameters?.values ? Object.entries(parameters.values) : []),
+    [parameters],
+  );
 
   if (!target) return null;
 
@@ -155,8 +203,14 @@ export function ModelEditorDialog({ target, onClose }: ModelEditorDialogProps) {
     setError(null);
     try {
       const message = target.id
-        ? await updateModel(target.id, { name, raw_text: rawText, labels, assumptions })
-        : await save({ name, raw_text: rawText, labels, assumptions });
+        ? await updateModel(target.id, {
+            name,
+            raw_text: rawText,
+            labels,
+            assumptions,
+            parameters: parameters ?? null,
+          })
+        : await save({ name, raw_text: rawText, labels, assumptions, parameters: parameters ?? null });
       if (message) {
         setError(message);
         return;
@@ -177,6 +231,7 @@ export function ModelEditorDialog({ target, onClose }: ModelEditorDialogProps) {
         structure: null,
         labels,
         assumptions,
+        parameters,
         created_at: "",
         updated_at: "",
       });
@@ -186,6 +241,7 @@ export function ModelEditorDialog({ target, onClose }: ModelEditorDialogProps) {
       applyText(rawText);
       applyLabels(labels);
       applyAssumptions(assumptions);
+      applyParameters(parameters);
     }
     onClose();
   };
@@ -209,7 +265,7 @@ export function ModelEditorDialog({ target, onClose }: ModelEditorDialogProps) {
               <Pencil className="size-4 text-emerald-300" />
               Редактор модели
             </h2>
-            <p className="truncate text-[11px] text-slate-500">
+            <p className="truncate text-[11px] text-slate-400 [.light_&]:text-slate-300">
               {target.id ? `Модель #${target.id} в базе` : "Новая модель — будет сохранена в базу"} · названия
               терминов видны в схеме и в отчётах
             </p>
@@ -219,7 +275,7 @@ export function ModelEditorDialog({ target, onClose }: ModelEditorDialogProps) {
           </Button>
         </div>
 
-        {/* Содержимое */}
+        {/* Содержимое: основные поля всегда видны, детали — в сворачиваемых секциях */}
         <div className="min-h-0 flex-1 space-y-4 overflow-y-auto px-4 py-4">
           <div className="space-y-1.5">
             <Label htmlFor="edit-name">Название модели</Label>
@@ -238,7 +294,7 @@ export function ModelEditorDialog({ target, onClose }: ModelEditorDialogProps) {
               rows={7}
               value={rawText}
               onChange={(e) => setRawText(e.target.value)}
-              className="font-mono text-xs"
+              className="text-xs"
               placeholder={"dS/dt = -β*S*I/N\ndE/dt = β*S*I/N - σ*E\ndI/dt = σ*E - γ*I\ndR/dt = γ*I"}
             />
             {parseError && (
@@ -248,28 +304,23 @@ export function ModelEditorDialog({ target, onClose }: ModelEditorDialogProps) {
             )}
           </div>
 
-          {/* Названия терминов: компартменты и параметры (коэффициенты) */}
-          <div className="space-y-4">
-            <div className="flex items-baseline justify-between gap-2">
-              <Label>Названия терминов</Label>
-              <span className="text-[11px] text-slate-500">русский · английский</span>
-            </div>
+          {/* Названия терминов (свёрнуто по умолчанию) */}
+          <Section title="Названия терминов" hint={hasTerms ? `${compartments.length + coeffs.length} шт.` : undefined}>
             {!hasTerms ? (
-              <p className="rounded-lg border border-dashed border-slate-700 px-3 py-3 text-xs text-slate-500">
+              <p className="rounded-lg border border-dashed border-slate-700 px-3 py-3 text-xs text-slate-400 [.light_&]:border-slate-300 [.light_&]:text-slate-300">
                 {parseError
                   ? "Исправьте систему ОДУ — список терминов появится автоматически."
                   : "Введите систему ОДУ — компартменты и параметры будут распознаны."}
               </p>
             ) : (
-              <>
-                {/* Компартменты */}
+              <div className="space-y-4">
                 {compartments.length > 0 && (
                   <div className="space-y-2">
-                    <p className="text-[11px] font-semibold uppercase tracking-wider text-slate-500">
+                    <p className="text-[11px] font-semibold uppercase tracking-wider text-slate-400 [.light_&]:text-slate-400">
                       Компартменты
                     </p>
-                    <div className="overflow-hidden rounded-lg border border-slate-800">
-                      <div className="grid grid-cols-[56px_1fr_1fr] gap-2 bg-slate-800/40 px-2 py-1.5 text-[10px] font-semibold uppercase tracking-wider text-slate-500">
+                    <div className="overflow-hidden rounded-lg border border-slate-800 [.light_&]:border-slate-200">
+                      <div className="grid grid-cols-[56px_1fr_1fr] gap-2 bg-slate-800/40 px-2 py-1.5 text-[10px] font-semibold uppercase tracking-wider text-slate-400 [.light_&]:bg-slate-900 [.light_&]:text-slate-400">
                         <span>Символ</span>
                         <span>Русский</span>
                         <span>Английский</span>
@@ -277,21 +328,21 @@ export function ModelEditorDialog({ target, onClose }: ModelEditorDialogProps) {
                       {compartments.map((symbol) => (
                         <div
                           key={symbol}
-                          className="grid grid-cols-[56px_1fr_1fr] items-center gap-2 border-t border-slate-800 px-2 py-1.5"
+                          className="grid grid-cols-[56px_1fr_1fr] items-center gap-2 border-t border-slate-800 px-2 py-1.5 [.light_&]:border-slate-200"
                         >
-                          <span className="inline-flex w-fit items-center rounded-md border border-slate-700 bg-ink-800 px-1.5 py-0.5 font-mono text-[11px] font-semibold text-slate-100">
+                          <span className="inline-flex w-fit items-center rounded-md border border-slate-700 bg-ink-800 px-1.5 py-0.5 text-[11px] font-semibold text-slate-100 [.light_&]:border-slate-300 [.light_&]:bg-white [.light_&]:text-slate-200">
                             {symbol}
                           </span>
                           <Input
                             value={labels[symbol]?.ru ?? ""}
                             onChange={(e) => setLabel(symbol, "ru", e.target.value)}
-                            placeholder="Восприимчивые"
+                            placeholder="Название"
                             className="h-8 text-xs"
                           />
                           <Input
                             value={labels[symbol]?.en ?? ""}
                             onChange={(e) => setLabel(symbol, "en", e.target.value)}
-                            placeholder="Susceptible"
+                            placeholder="Name"
                             className="h-8 text-xs"
                           />
                         </div>
@@ -300,60 +351,99 @@ export function ModelEditorDialog({ target, onClose }: ModelEditorDialogProps) {
                   </div>
                 )}
 
-                {/* Коэффициенты (параметры) */}
-                {parameters.length > 0 && (
+                {coeffs.length > 0 && (
                   <div className="space-y-2">
-                    <p className="text-[11px] font-semibold uppercase tracking-wider text-slate-500">
+                    <p className="text-[11px] font-semibold uppercase tracking-wider text-slate-400 [.light_&]:text-slate-400">
                       Коэффициенты
                     </p>
-                    <div className="overflow-hidden rounded-lg border border-slate-800">
-                      <div className="grid grid-cols-[56px_1fr_1fr] gap-2 bg-slate-800/40 px-2 py-1.5 text-[10px] font-semibold uppercase tracking-wider text-slate-500">
+                    <div className="overflow-hidden rounded-lg border border-slate-800 [.light_&]:border-slate-200">
+                      <div className="grid grid-cols-[56px_1fr_1fr] gap-2 bg-slate-800/40 px-2 py-1.5 text-[10px] font-semibold uppercase tracking-wider text-slate-400 [.light_&]:bg-slate-900 [.light_&]:text-slate-400">
                         <span>Символ</span>
                         <span>Русский</span>
                         <span>Английский</span>
                       </div>
-                      {parameters.map((symbol) => (
+                      {coeffs.map((symbol) => (
                         <div
                           key={symbol}
-                          className="grid grid-cols-[56px_1fr_1fr] items-center gap-2 border-t border-slate-800 px-2 py-1.5"
+                          className="grid grid-cols-[56px_1fr_1fr] items-center gap-2 border-t border-slate-800 px-2 py-1.5 [.light_&]:border-slate-200"
                         >
-                          <span className="inline-flex w-fit items-center rounded-md border border-slate-700 bg-ink-800 px-1.5 py-0.5 font-mono text-[11px] font-semibold text-slate-100">
+                          <span className="inline-flex w-fit items-center rounded-md border border-slate-700 bg-ink-800 px-1.5 py-0.5 text-[11px] font-semibold text-slate-100 [.light_&]:border-slate-300 [.light_&]:bg-white [.light_&]:text-slate-200">
                             {symbol}
                           </span>
                           <Input
                             value={labels[symbol]?.ru ?? ""}
                             onChange={(e) => setLabel(symbol, "ru", e.target.value)}
-                            placeholder="Коэффициент заражения"
+                            placeholder="Название"
                             className="h-8 text-xs"
                           />
                           <Input
                             value={labels[symbol]?.en ?? ""}
                             onChange={(e) => setLabel(symbol, "en", e.target.value)}
-                            placeholder="transmission rate"
+                            placeholder="Name"
                             className="h-8 text-xs"
                           />
                         </div>
                       ))}
                     </div>
-                    <p className="text-[11px] text-slate-500">
+                    <p className="text-[11px] text-slate-400 [.light_&]:text-slate-400">
                       Численность популяции N — общая величина, её название обычно не задают.
                     </p>
                   </div>
                 )}
-              </>
+              </div>
             )}
-          </div>
+          </Section>
 
-          {/* Допущения модели — те же галочки и заметки, что на странице,
-          но правятся локально и сохраняются вместе с этой записью
-          (или переносятся в рабочую модель кнопкой «В редактор модели») */}
-          <ModelAssumptions
-            checks={assumptionChecks}
-            value={assumptions}
-            onChange={setAssumptionsLocal}
-            idPrefix="edit-assumption"
-            className="h-auto bg-ink-900/40"
-          />
+          {/* Допущения модели (свёрнуто по умолчанию) */}
+          <Section title="Допущения модели">
+            <ModelAssumptions
+              checks={assumptionChecks}
+              value={assumptions}
+              onChange={setAssumptionsLocal}
+              idPrefix="edit-assumption"
+              embedded
+              className="h-auto"
+            />
+          </Section>
+
+          {/* Значения параметров (свёрнуто по умолчанию) */}
+          <Section title="Значения параметров" hint={paramEntries.length ? `${paramEntries.length} шт.` : "нет"}>
+            {paramEntries.length === 0 ? (
+              <p className="text-xs text-slate-400 [.light_&]:text-slate-300">
+                Зафиксированных параметров нет. Выполните подбор в разделе «Параметризация» и нажмите
+                «Зафиксировать параметры», чтобы сохранить значения в модель.
+              </p>
+            ) : (
+              <div className="space-y-2">
+                <div className="overflow-hidden rounded-lg border border-slate-800 [.light_&]:border-slate-200">
+                  <div className="grid grid-cols-[80px_1fr] gap-2 bg-slate-800/40 px-2 py-1.5 text-[10px] font-semibold uppercase tracking-wider text-slate-400 [.light_&]:bg-slate-900 [.light_&]:text-slate-400">
+                    <span>Параметр</span>
+                    <span>Значение</span>
+                  </div>
+                  {paramEntries.map(([k, v]) => (
+                    <div
+                      key={k}
+                      className="grid grid-cols-[80px_1fr] items-center gap-2 border-t border-slate-800 px-2 py-1.5 text-xs [.light_&]:border-slate-200"
+                    >
+                      <span className="font-semibold text-slate-200 [.light_&]:text-slate-200">{k}</span>
+                      <span className="text-slate-300 [.light_&]:text-slate-400">
+                        {Number(v).toPrecision(6).replace(/\.?0+$/, (m) => (m.startsWith(".") ? "" : m))}
+                      </span>
+                    </div>
+                  ))}
+                </div>
+                {parameters?.meta && (
+                  <p className="text-[11px] text-slate-400 [.light_&]:text-slate-400">
+                    Источник: {parameters.meta.source ?? "—"}
+                    {parameters.meta.rmse != null ? ` · RMSE ${parameters.meta.rmse.toFixed(4)}` : ""}
+                    {parameters.meta.r2 != null ? ` · R² ${parameters.meta.r2.toFixed(4)}` : ""}
+                    {parameters.meta.target ? ` · цель ${parameters.meta.target}(t)` : ""}
+                    {parameters.meta.saved_at ? ` · ${parameters.meta.saved_at.slice(0, 19).replace("T", " ")}` : ""}
+                  </p>
+                )}
+              </div>
+            )}
+          </Section>
 
           {error && (
             <p className="rounded-lg border border-rose-500/30 bg-rose-500/10 px-3 py-2 text-xs text-rose-300">
